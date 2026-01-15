@@ -1,35 +1,55 @@
--- Functions and variables definition
-function bts(bytes,l) -- Bytes array to string
-    local name = ""
-    for i=1,l do
+-- yPokemonStats Memory Module
+-- Handles all memory reading functions
+
+local mdword=memory.readdwordunsigned 
+local mword=memory.readwordunsigned
+local mbyte=memory.readbyteunsigned
+local mbyterange=memory.readbyterangeunsigned
+local bnd,br,bxr=bit.band,bit.bor,bit.bxor
+local rshift, lshift=bit.rshift, bit.lshift
+
+local function bts(bytes,l) -- Bytes array to string
+	local name = ""
+	for i=1,l do
 		nchar = bytes[i]==0 and "" or string.char(bytes[i])
-        name = name..nchar
-    end
-    return name
+		name = name..nchar
+	end
+	return name
 end
 
-function numTruncate(x,n) -- Truncate to n decimals
-	local o=math.pow(10,n)
-	local y=math.floor(x*o)
-	return y/o
+local function hasValue (tab, val)
+	for index, value in ipairs(tab) do
+		if value == val then
+			return true
+		end
+	end
+
+	return false
 end
 
-function hasValue (tab, val)
-    for index, value in ipairs(tab) do
-        if value == val then
-            return true
-        end
-    end
+local function getbits(a,b,d) -- Get bits (kinda obvious right ?)
+	return rshift(a,b)%lshift(1,d)
+end
 
-    return false
+local function gettop(a) -- Rshift for data decryption
+	return(rshift(a,16))
+end
+
+local function mult32(a,b) -- 32 bits multiplication
+	local c = rshift(a,16)
+	local d = a % 0x10000
+	local e = rshift(b,16)
+	local f = b % 0x10000
+	local g = (c*f + d*e) % 0x10000
+	return g*0x10000 + d*f
 end
 
 function getGameInfo() -- Reads game memory to determine which game is running
-    local version, lan, gen, sel
+	local version, lan, gen, resolution
 	if string.find(bts(memory.readbyterange(0x0134, 12),12), "POKEMON") or string.find(bts(memory.readbyterange(0x0134, 12),12), "PM") then
 		version = bts(memory.readbyterange(0x0134, 12),12)
-        lan = memory.readword(0x014E)
-        regions = {"J","E","F"}
+		lan = memory.readword(0x014E)
+		regions = {"J","E","F"}
 		
 		for i=1,2 do -- Finds the proper region and gen
 			for j=1,3 do
@@ -39,139 +59,125 @@ function getGameInfo() -- Reads game memory to determine which game is running
 				end
 			end
 		end
-        
-        sel = table["consoles"][1]
-    elseif string.find(bts(memory.readbyterange(0x080000A0, 12),12), "POKEMON") or string.find(bts(memory.readbyterange(0x080000A0, 12),12), "PKMN") then
-        version = bts(memory.readbyterange(0x080000A0, 12),12)
-        lan = string.char(memory.readbyte(0x080000AF))
-        gen = 3
-        sel = table["consoles"][2]
-    elseif string.find(bts(memory.readbyterange(0x023FF000,12),12), "POKEMON") then
-        version = bts(memory.readbyterange(0x023FF000,12),12)
-        lan = string.char(memory.readbyte(0x023FFE0F))
-        gamecode = bts(memory.readbyterange(0x023FF000+0xA8C,4),4) -- Or E0C ?
-        gen = 4
-        sel = table["consoles"][3]
-    elseif string.find(bts(memory.readbyterange(0x023FFE00,12),12), "POKEMON") then
-        version = bts(memory.readbyterange(0x023FFE00,12),12)
-        lan = string.char(memory.readbyte(0x023FFE0F))
-        gamecode = bts(memory.readbyterange(0x023FFE00+0xA8C,4),4) -- Or E0C ?
-        gen = 5
-        sel = table["consoles"][3]
-    else	
-        version = 0
-        lan = 0
-        gen = 0
-        sel = table["consoles"][1]
-    end
-	-- I think all PAL regions use the same adresses. Here's the dirty hack to make them all work
-	-- Note : "O" seems to be the letter used in DSi enhanced games
-	if lan == "D" or lan == "H" or lan == "I" or lan == "O" or lan =="S" or lan == "X" or lan == "Y" or lan == "Z" then
-		lan = "F"
+		
+		resolution = table["resolutions"].gameBoyColor
+	elseif string.find(bts(memory.readbyterange(0x080000A0, 12),12), "POKEMON") or string.find(bts(memory.readbyterange(0x080000A0, 12),12), "PKMN") then
+		version = bts(memory.readbyterange(0x080000A0, 12),12)
+		lan = string.char(memory.readbyte(0x080000AF))
+		gen = 3
+		resolution = table["resolutions"].gameBoyAdvance
+	elseif string.find(bts(memory.readbyterange(0x023FF000,12),12), "POKEMON") then
+		version = bts(memory.readbyterange(0x023FF000,12),12)
+		lan = string.char(memory.readbyte(0x023FFE0F))
+		gamecode = bts(memory.readbyterange(0x023FF000+0xA8C,4),4) -- Or E0C ?
+		gen = 4
+		resolution = table["resolutions"].nintendoDS
+	elseif string.find(bts(memory.readbyterange(0x023FFE00,12),12), "POKEMON") then
+		version = bts(memory.readbyterange(0x023FFE00,12),12)
+		lan = string.char(memory.readbyte(0x023FFE0F))
+		gamecode = bts(memory.readbyterange(0x023FFE00+0xA8C,4),4) -- Or E0C ?
+		gen = 5
+		resolution = table["resolutions"].nintendoDS
+	else	
+		version = 0
+		lan = 0
+		gen = 0
+		resolution = table["resolutions"].gameBoyColor
 	end
-	local gamedata = {version, lan, gen, sel}
+	local gamedata = {version, lan, gen, resolution}
 	return gamedata
 end
 
-function statusChange(input) -- Manages modes change through key presses
-    if input[settings["key"][1]] and not prev[settings["key"][1]] then 
-        local max = gen <=2 and 3 or 4
-		if mode < max then mode=mode+1 else mode=1 end
-    end
-    if input[settings["key"][2]] and not prev[settings["key"][2]] then 
-        if status==1 then status = 2 else status = 1 end
-    end
-    if input[settings["key"][3]] and not prev[settings["key"][3]] then
-		if gen <= 2 and status == 2 then
-			substatus[2] = 1
-        elseif substatus[status] < 6 then 
-			substatus[status] = substatus[status]+1 
-		else 
-			substatus[status]=1 
+function resolveBase(desc)
+	if not desc or not desc.ptr then return nil end
+	
+	-- No add and no chain = direct address (don't dereference)
+	if not desc.add and not desc.chain then
+		return desc.ptr
+	end
+	
+	-- Always dereference ptr first
+	local addr = memory.readdword(desc.ptr)
+	if addr == 0 then return nil end
+	
+	-- Follow chain if present
+	if desc.chain then
+		for _, off in ipairs(desc.chain) do
+			addr = memory.readdword(addr + off)
+			if addr == 0 then return nil end
 		end
-    end
-    if input[settings["key"][4]] and not prev[settings["key"][4]] then 
-		help = 0
-        more = more == 1 and 0 or 1
-    end
-	if input[settings["key"][5]] and not prev[settings["key"][5]] then
-		more = 0
-		help = help == 1 and 0 or 1
 	end
-	if input["Y"] and not prev["Y"] then
-		more = 0
-		help = 0
-		status = 1
-		substatus = {1,1,1}
-		yling = yling == 1 and 0 or 1
-	end
-    prev=input
+	
+	return addr + (desc.add or 0)
 end
 
-function checkLast(pid,checksum,start,gen) -- Compares pid and checksum with current pid and checksum
-	local mdword=memory.readdwordunsigned
-	local mword=memory.readwordunsigned
-	local mbyte=memory.readbyteunsigned
-	
-	local lastpid = pid
-	local lastchecksum = checksum
-	local currentchecksum
-	local currentpid
-	
+function isPokemonChanged(pid, checksum, start, gen, selectedPkmnSide, previousHP)
+	local prng
+	local currentpid, currentchecksum, currentHP
 	if gen <= 2 then
 		currentpid = gen == 1 and table["gen1id"][mbyte(start)] or mbyte(start)
-		if status == 1 then
+		if selectedPkmnSide == pkmnSide.PLAYER then
 			currentchecksum = gen == 1 and mword(start+0x1B) or mword(start+0x15)
-		else 
-			currentchecksum = gen == 1 and mword(start+0xC) or mword(start+0x06)
+			currentHP = gen == 1
+				and (0x100*mbyte(start+0x01) + mbyte(start+0x02))
+				or  (0x100*mbyte(start+0x22) + mbyte(start+0x23))
+		else
+			currentchecksum = gen == 1 and mword(start+0x0C) or mword(start+0x06)
+			currentHP = gen == 1
+				and (0x100*mbyte(start+0x01) + mbyte(start+0x02))
+				or  (0x100*mbyte(start+0x10) + mbyte(start+0x11))
 		end
+
+	elseif gen == 3 then
+		currentpid = mdword(start)
+		currentchecksum = mdword(start+6)
+		currentHP = mword(start+86)
 	else
 		currentpid = mdword(start)
-		currentchecksum = gen == 3 and mdword(start+6) or mword(start+6)
-	end 
+		currentchecksum = mword(start+6)
 
-	if lastpid == currentpid and lastchecksum == currentchecksum then
-		return 1
-	else
-		return 0
-		
+		local prng = currentpid
+		for i = 0x88, 0x8E, 2 do
+			prng = mult32(prng,0x41C64E6D) + 0x6073
+			if i == 0x8E then
+				currentHP = bxr(mword(start+i), rshift(prng,16))
+			end
+		end
 	end
+
+	return pid ~= currentpid or checksum ~= currentchecksum or previousHP ~= currentHP
 end
 
-function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a table with all the data
-    local mdword=memory.readdwordunsigned 
-    local mword=memory.readwordunsigned
-    local mbyte=memory.readbyteunsigned
-	local mbyterange=memory.readbyterangeunsigned
-    local bnd,br,bxr=bit.band,bit.bor,bit.bxor
-    local rshift, lshift=bit.rshift, bit.lshift
-    local prng
-    
-    function getbits(a,b,d) -- Get bits (kinda obvious right ?)
-        return rshift(a,b)%lshift(1,d)
+local function shinyValue(p)
+	local pid_low  = bit.band(p.pid, 0xFFFF)
+	local pid_high = rshift(p.pid, 16)
+
+	return bit.bxor(
+		bit.bxor(p.OTTID, p.OTSID),
+		bit.bxor(pid_low, pid_high)
+	)
+end
+
+function pokerusDays(pokerusByte)
+    if pokerusByte == 0 then
+        return 0, 0
     end
-    
-    function mult32(a,b) -- 32 bits multiplication
-        local c=rshift(a,16)
-        local d=a%0x10000
-        local e=rshift(b,16)
-        local f=b%0x10000
-        local g=(c*f+d*e)%0x10000
-        local h=d*f
-        local i=g*0x10000+h
-        return i
-    end
-	
-	function gettop(a) -- Rshift for data decryption
-		return(rshift(a,16))
-	end
-    
+
+    local daysLeft = bit.band(pokerusByte, 0x0F)
+    local strain = rshift(pokerusByte, 4)
+    local strainDays = (strain % 4) + 1
+
+    return strainDays, daysLeft
+end
+
+function fetchPokemon(start, gen, selectedPkmnSide) -- Fetches Pokemon info from memory and returns a table with all the data
+	local prng
 	if gen == 1 then -- -Gen 1 routine
 		local pokemon={}
 			pokemon["hp"] = {}
 			pokemon["stats"]={}
 --d46f
-			if status == 1 then -- Your Pokemon
+			if selectedPkmnSide == pkmnSide.PLAYER then -- Your Pokemon
 				pokemon["hp"]["max"] = 0x100*mbyte(start+0x22) + mbyte(start+0x23)
 				pokemon["TID"] = 0x100*mbyte(start+0x0C) + mbyte(start+0x0D)
 				pokemon["pp"]={}
@@ -192,7 +198,6 @@ function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a t
 				pokemon["stats"][4]=0x100*mbyte(start+0x28) + mbyte(start+0x29)
 				pokemon["stats"][5]=0x100*mbyte(start+0x2A) + mbyte(start+0x2B)
 				pokemon["xp"] = 0x10000*mbyte(start+0x0E)+0x100*mbyte(start+0x0F)+mbyte(start+0x10)
-                pokemon["helditem"] = mbyte(start+0x07)
 			else -- Enemy
 				pokemon["hp"]["max"] = 0x100*mbyte(start+0xF) + mbyte(start+0x10)
 				pokemon["TID"] = "0"
@@ -209,49 +214,48 @@ function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a t
 				pokemon["stats"][4]=0x100*mbyte(start+0x15) + mbyte(start+0x16)
 				pokemon["stats"][5]=0x100*mbyte(start+0x17) + mbyte(start+0x18)
 				pokemon["xp"] = mbyte(start+0x23)
-                pokemon["helditem"]=mbyte(start+0x23)
 			end
 			pokemon["species"] = table["gen1id"][mbyte(start)]
-            pokemon["speciesname"] = table["pokemon"][pokemon["species"]]
+			pokemon["speciesname"] = table["pokemon"][pokemon["species"]]
 			pokemon["hp"]["current"] = 0x100*mbyte(start+0x01) + mbyte(start+0x02)
-			pokemon["move"] = {mbyte(start+0x08),mbyte(start+0x09),mbyte(start+0x0A),mbyte(start+0x0B)}	
+			pokemon["move"] = {mbyte(start+0x08),mbyte(start+0x09),mbyte(start+0x0A),mbyte(start+0x0B)}   
 			
 			pokemon["iv"]={}
-            pokemon["iv"][2] = getbits(pokemon["ivs"],4,4)
-            pokemon["iv"][3] = getbits(pokemon["ivs"],0,4)
-            pokemon["iv"][4] = getbits(pokemon["ivs"],8,4)
-            pokemon["iv"][5] = getbits(pokemon["ivs"],12,4)
+			pokemon["iv"][2] = getbits(pokemon["ivs"],4,4)
+			pokemon["iv"][3] = getbits(pokemon["ivs"],0,4)
+			pokemon["iv"][4] = getbits(pokemon["ivs"],8,4)
+			pokemon["iv"][5] = getbits(pokemon["ivs"],12,4)
 			pokemon["iv"][1] = ((pokemon["iv"][2] % 2) * (2^3)) + ((pokemon["iv"][3] % 2) * (2^2)) + ((pokemon["iv"][4] % 2) * (2^1)) + ((pokemon["iv"][5] % 2) * (2^0))
 			
-            pokemon["hiddenpower"]={}
+			pokemon["hiddenpower"]={}
 			pokemon["hiddenpower"]["type"]=4*pokemon["iv"][2]%4+4*pokemon["iv"][3]%4
 			pokemon["hiddenpower"]["base"]=((5*(math.floor(pokemon["iv"][5]/8)+2*math.floor(pokemon["iv"][4]/8)+4*math.floor(pokemon["iv"][3]/8)+8*math.floor(pokemon["iv"][2]/8))+pokemon["iv"][5]%4)/2)+31
 			
-            pokemon["pid"]=pokemon["species"]
+			pokemon["pid"]=pokemon["species"]
 			pokemon["checksum"]=pokemon["ivs"]
 			
-            if pokemon["iv"][3] == 10 and pokemon["iv"][4] == 10 and pokemon["iv"][5] == 10 then
+			-- Gen 1 Shiny Calculation (IV Based)
+			if pokemon["iv"][3] == 10 and pokemon["iv"][4] == 10 and pokemon["iv"][5] == 10 then
 				local atk = pokemon["iv"][2]
-				if atk == 2 or atk == 3 or atk == 6 or atk == 7 or atk == 10 or atk == 11 or atk == 14 or atk == 15 then
-					pokemon["shiny"] = 1
-				end
+				pokemon["shiny"] = (atk == 2 or atk == 3 or atk == 6 or atk == 7 or atk == 10 or atk == 11 or atk == 14 or atk == 15)
 			else
-				pokemon["shiny"] = 0
+				pokemon["shiny"] = false
 			end
-			if version == "POKEMON YELL" and pokemon["species"] == 25 and status == 1 then
+
+			if version == "POKEMON YELL" and pokemon["species"] == 25 and selectedPkmnSide == pkmnSide.PLAYER then
 				pokemon["friendship"] = mbyte(start+0x305)
 			end
 			
-            return pokemon
+			return pokemon
 	
-    elseif gen == 2 then -- Gen 2 routine
+	elseif gen == 2 then -- Gen 2 routine
 		local pokemon={}
 		pokemon["species"] = mbyte(start)
-        pokemon["speciesname"] = table["pokemon"][pokemon["species"]]
+		pokemon["speciesname"] = table["pokemon"][pokemon["species"]]
 		pokemon["helditem"] = mbyte(start+0x01)
 		pokemon["move"] = {mbyte(start+0x02),mbyte(start+0x03),mbyte(start+0x04),mbyte(start+0x05)}
 		pokemon["xp"] = 0x10000*mbyte(start+0x08)+0x100*mbyte(start+0x09)+mbyte(start+0x0A)
-		if status == 1 then -- Player
+		if selectedPkmnSide == pkmnSide.PLAYER then -- Player
 			pokemon["TID"] = 0x100*mbyte(start+0x06) + mbyte(start+0x07)
 			pokemon["ev"] = {}
 			pokemon["ev"][1] = 0x100*mbyte(start+0x0B) + mbyte(start+0x0C)
@@ -267,7 +271,7 @@ function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a t
 			pokemon["iv"][5] = getbits(pokemon["ivs"],12,4)
 			pokemon["pp"]={mbyte(start+0x17),mbyte(start+0x18),mbyte(start+0x19),mbyte(start+0x1A)}
 			pokemon["friendship"] = mbyte(start+0x1B)
-			pokemon["pokerus"] = mbyte(0x1C)
+			pokemon["pokerusStrainDays"], pokemon["pokerusDays"] = pokerusDays(mbyte(0x1C))
 			pokemon["hp"]={}
 			pokemon["hp"]["current"]=0x100*mbyte(start+0x22) + mbyte(start+0x23)
 			pokemon["hp"]["max"]=0x100*mbyte(start+0x24) + mbyte(start+0x25)
@@ -290,7 +294,7 @@ function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a t
 			pokemon["hp"]["current"]=0x100*mbyte(start+0x10) + mbyte(start+0x11)
 			pokemon["hp"]["max"]=0x100*mbyte(start+0x12) + mbyte(start+0x13)
 			pokemon["friendship"]=0
-			pokemon["pokerus"]=0
+			pokemon["pokerusStrainDays"], pokemon["pokerusDays"] = 0, 0
 			pokemon["stats"]={}
 			pokemon["stats"][1]=pokemon["hp"]["max"]
 			pokemon["stats"][2]=0x100*mbyte(start+0x14) + mbyte(start+0x15)
@@ -303,6 +307,15 @@ function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a t
 		pokemon["hiddenpower"]={}
 		pokemon["hiddenpower"]["type"]=4*pokemon["iv"][2]%4+4*pokemon["iv"][3]%4
 		pokemon["hiddenpower"]["base"]=((5*(math.floor(pokemon["iv"][5]/8)+2*math.floor(pokemon["iv"][4]/8)+4*math.floor(pokemon["iv"][3]/8)+8*math.floor(pokemon["iv"][2]/8))+pokemon["iv"][5]%4)/2)+31
+		
+		-- Gen 2 Shiny Calculation (Same logic as Gen 1 - IV Based)
+		if pokemon["iv"][3] == 10 and pokemon["iv"][4] == 10 and pokemon["iv"][5] == 10 then
+			local atk = pokemon["iv"][2]
+			pokemon["shiny"] = (atk == 2 or atk == 3 or atk == 6 or atk == 7 or atk == 10 or atk == 11 or atk == 14 or atk == 15)
+		else
+			pokemon["shiny"] = false
+		end
+
 		return pokemon
 		
 	elseif gen == 3 then -- Routine for Gen 3
@@ -343,13 +356,17 @@ function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a t
 			pokemon["hiddenpower"]={}
 			pokemon["hiddenpower"]["type"]=math.floor(((pokemon["iv"][1]%2 + 2*(pokemon["iv"][2]%2) + 4*(pokemon["iv"][3]%2) + 8*(pokemon["iv"][6]%2) + 16*(pokemon["iv"][4]%2) + 32*(pokemon["iv"][5]%2))*15)/63)
 			pokemon["hiddenpower"]["base"]=math.floor((( getbits(pokemon["iv"][1],1,1) + 2*getbits(pokemon["iv"][2],1,1) + 4*getbits(pokemon["iv"][3],1,1) + 8*getbits(pokemon["iv"][6],1,1) + 16*getbits(pokemon["iv"][4],1,1) + 32*getbits(pokemon["iv"][5],1,1))*40)/63 + 30)
-			pokemon["pokerus"]=getbits(pokemon["misc"][1],0,8)
+			pokemon["pokerusStrainDays"], pokemon["pokerusDays"] = pokerusDays(getbits(pokemon["misc"][1], 0, 8))
 			pokemon["hp"]={}
 			pokemon["hp"]["current"] = mword(start+86)
 			pokemon["hp"]["max"] = mword(start+88)
 			pokemon["stats"]={mword(start+88),mword(start+90),mword(start+92),mword(start+96),mword(start+98),mword(start+94)}
+			
+			-- Gen 3 Shiny Calculation (PID/SID Based)
+			pokemon["shiny"] = (shinyValue(pokemon) < 8)
+
 		return pokemon
-    elseif gen >= 4 then -- Routine for gens 4 and 5
+	elseif gen >= 4 then -- Routine for gens 4 and 5
 		local pokemon={}
 		local decrypted={}
 		
@@ -357,11 +374,6 @@ function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a t
 		pokemon["pid"] = mdword(pokemon["addr"])
 		pokemon["checksum"] = mword(pokemon["addr"]+6)
 		pokemon["shift"] = (rshift((bnd(pokemon["pid"],0x3E000)),0xD)) % 24
-		
-		pokemon["nature"]={}
-		pokemon["nature"]["nature"]=pokemon["pid"]%25
-		pokemon["nature"]["inc"]=math.floor(pokemon["nature"]["nature"]/5)
-		pokemon["nature"]["dec"]=pokemon["nature"]["nature"]%5
 		
 		-- Offsets
 		offset={}
@@ -395,21 +407,34 @@ function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a t
 		pokemon["helditem"] = decrypted[0x0A+offset["A"]]
 		pokemon["OTTID"] = decrypted[0x0C+offset["A"]]
 		pokemon["OTSID"] = decrypted[0x0E+offset["A"]]
-		pokemon["xp"] = decrypted[0x10+offset["A"]]
+		pokemon["xp"] = decrypted[0x10+offset["A"]] + (decrypted[0x12+offset["A"]] * 0x10000)
 		pokemon["friendship"] = getbits(decrypted[0x14+offset["A"]],0,8)
 		pokemon["ability"] = getbits(decrypted[0x14+offset["A"]],8,8)
 		pokemon["markings"] = decrypted[0x16+offset["A"]]
 		pokemon["language"] = decrypted[0x17+offset["A"]]
-        pokemon["ev"]={getbits(decrypted[0x18+offset["A"]],0,8),getbits(decrypted[0x18+offset["A"]],8,8),getbits(decrypted[0x1A+offset["A"]],0,8),getbits(decrypted[0x1C+offset["A"]],0,8),getbits(decrypted[0x1C+offset["A"]],8,8),getbits(decrypted[0x1A+offset["A"]],8,8)}
-        pokemon["contest"]={getbits(decrypted[0x1E+offset["A"]],0,8),getbits(decrypted[0x1E+offset["A"]],8,8),getbits(decrypted[0x20+offset["A"]],0,8),getbits(decrypted[0x20+offset["A"]],8,8),getbits(decrypted[0x22+offset["A"]],0,8),getbits(decrypted[0x22+offset["A"]],8,8)}
-        pokemon["ribbon"]={decrypted[0x24+offset["A"]],decrypted[0x26+offset["A"]]}
+		pokemon["ev"]={getbits(decrypted[0x18+offset["A"]],0,8),getbits(decrypted[0x18+offset["A"]],8,8),getbits(decrypted[0x1A+offset["A"]],0,8),getbits(decrypted[0x1C+offset["A"]],0,8),getbits(decrypted[0x1C+offset["A"]],8,8),getbits(decrypted[0x1A+offset["A"]],8,8)}
+		pokemon["contest"]={getbits(decrypted[0x1E+offset["A"]],0,8),getbits(decrypted[0x1E+offset["A"]],8,8),getbits(decrypted[0x20+offset["A"]],0,8),getbits(decrypted[0x20+offset["A"]],8,8),getbits(decrypted[0x22+offset["A"]],0,8),getbits(decrypted[0x22+offset["A"]],8,8)}
+		pokemon["ribbon"]={decrypted[0x24+offset["A"]],decrypted[0x26+offset["A"]]}
 		-- Block B
 		pokemon["move"]={decrypted[0x28+offset["B"]],decrypted[0x2A+offset["B"]],decrypted[0x2C+offset["B"]],decrypted[0x2E+offset["B"]]}
 		pokemon["pp"]={getbits(decrypted[0x30+offset["B"]],0,8),getbits(decrypted[0x30+offset["B"]],8,8),getbits(decrypted[0x32+offset["B"]],0,8),getbits(decrypted[0x32+offset["B"]],8,8)}
 		pokemon["ivs"]=decrypted[0x38+offset["B"]]  + lshift(decrypted[0x3A+offset["B"]],16)
 		pokemon["iv"]={getbits(pokemon["ivs"],0,5),getbits(pokemon["ivs"],5,5),getbits(pokemon["ivs"],10,5),getbits(pokemon["ivs"],20,5),getbits(pokemon["ivs"],25,5),getbits(pokemon["ivs"],15,5)}
+		
+		-- Nature handling: Gen 5 stores it explicitly at 0x41, Gen 4 derives from PID
+		pokemon["nature"]={}
+		if gen == 5 then
+			-- Gen 5: Nature is stored at offset 0x41 in Block B
+			pokemon["nature"]["nature"] = getbits(decrypted[0x40+offset["B"]],8,8) -- 0x41 is upper byte of 0x40 word
+		else
+			-- Gen 4: Nature derived from PID
+			pokemon["nature"]["nature"] = pokemon["pid"]%25
+		end
+		pokemon["nature"]["inc"]=math.floor(pokemon["nature"]["nature"]/5)
+		pokemon["nature"]["dec"]=pokemon["nature"]["nature"]%5
+		
 		pokemon["stats"]={decrypted[0x90],decrypted[0x92],decrypted[0x94],decrypted[0x98],decrypted[0x9A],decrypted[0x96]}
-		pokemon["pokerus"]=getbits(decrypted[0x82],0,8)
+		pokemon["pokerusStrainDays"], pokemon["pokerusDays"] = pokerusDays(decrypted[0x82+offset["D"]])
 		pokemon["hp"]={}
 		pokemon["hp"]["current"]=decrypted[0x8E]
 		pokemon["hp"]["max"]=decrypted[0x90]
@@ -417,6 +442,9 @@ function fetchPokemon(start) -- Fetches Pokemon info from memory and returns a t
 		pokemon["hiddenpower"]["type"]=math.floor(((pokemon["iv"][1]%2 + 2*(pokemon["iv"][2]%2) + 4*(pokemon["iv"][3]%2) + 8*(pokemon["iv"][6]%2) + 16*(pokemon["iv"][4]%2) + 32*(pokemon["iv"][5]%2))*15)/63)
 		pokemon["hiddenpower"]["base"]=math.floor((( getbits(pokemon["iv"][1],1,1) + 2*getbits(pokemon["iv"][2],1,1) + 4*getbits(pokemon["iv"][3],1,1) + 8*getbits(pokemon["iv"][6],1,1) + 16*getbits(pokemon["iv"][4],1,1) + 32*getbits(pokemon["iv"][5],1,1))*40)/63 + 30)
 		lastpid = pokemon["pid"]
+		
+		-- Gen 4+ Shiny Calculation (PID/SID Based)
+		pokemon["shiny"] = (shinyValue(pokemon) < 8)
 		return pokemon
-    end
+	end
 end
